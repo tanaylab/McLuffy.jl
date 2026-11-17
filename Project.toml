@@ -1,0 +1,7 @@
+name = "McLuffy"
+uuid = "57217a95-cb40-413e-ade4-98934bc2f3e1"
+version = "0.1.0"
+authors = ["Oren Ben-Kiki <oren@ben-kiki.org>"]
+
+[compat]
+julia = "1.12"
