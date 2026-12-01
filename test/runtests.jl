@@ -1,6 +1,9 @@
+using CodecZlib
+using DataAxesFormats
 using Documenter
 using McLuffy
 using NestedTests
+using SparseArrays
 using Test
 
 test_prefixes(ARGS)
@@ -10,3 +13,5 @@ nested_test("doctests") do
     DocMeta.setdocmeta!(McLuffy, :DocTestSetup, :(using McLuffy); recursive = true)
     return doctest(McLuffy; manual = false)
 end
+
+include("writer.jl")

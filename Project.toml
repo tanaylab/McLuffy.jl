@@ -3,5 +3,19 @@ uuid = "57217a95-cb40-413e-ade4-98934bc2f3e1"
 version = "0.1.0"
 authors = ["Oren Ben-Kiki <oren@ben-kiki.org>"]
 
+[deps]
+CodecZlib = "944b1d66-785c-5afd-91f1-9de20f533193"
+DataAxesFormats = "1375bf9c-a47d-45a1-aad5-626dd8629d98"
+Metacells = "2c3fbd22-7937-42a8-a46e-a575a65e83f1"
+Reexport = "189a3867-3050-52da-a836-e630ba90ab69"
+SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
+TanayLabUtilities = "2fad9582-3092-42c8-a7a2-4a8f52ca25c8"
+
 [compat]
+CodecZlib = "0.7.9"
+DataAxesFormats = "0.3.0"
+Metacells = "0.1.0"
+Reexport = "1.2.2"
+SHA = "0.7.0"
+TanayLabUtilities = "0.1.0"
 julia = "1.12"
