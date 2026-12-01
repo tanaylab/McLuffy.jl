@@ -1,4 +1,4 @@
 include deps/common.mk
 
-# McLuffy's tests take seconds, so other runners would join the run only after it ends, and fail.
+# McLuffy's tests take seconds, so one runner suffices.
 export TEST_RUNNERS ?= 1
