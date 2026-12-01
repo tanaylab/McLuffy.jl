@@ -2,6 +2,19 @@
 
 DOCS_VERSION := v$(shell sed -n 's/^version = "\(.*\)"$$/\1/p' Project.toml)
 
+# A build goes on after a stage fails, so it shows the errors of every stage which can run. A stage which needs a failed
+# one still doesn't run.
+MAKEFLAGS += --keep-going
+
+# Julia keeps at most this many compiled cache files of each package and deletes the oldest. The default of 10 is less
+# than the copies a few source trees and their flags need, so a compilation would delete a file another process is
+# still using.
+export JULIA_MAX_NUM_PRECOMPILE_FILES := 100
+
+# Runs a tool with its output in `deps/<name>.log`, so the outputs of tools which run in parallel don't mix. The log
+# grows while the tool runs. If the tool fails, the log is printed, next to make's error.
+RUN_LOGGED = echo "$(1) > deps/$(2).log"; $(1) > deps/$(2).log 2>&1 || { cat deps/$(2).log; false; }
+
 TODO = todo
 TODO_X = $(TODO)x
 
@@ -11,7 +24,7 @@ ci: format check coverage docs $(TODO_X) unindexed_files check_tools
 $(TODO_X): deps/.did.$(TODO_X)
 
 deps/.did.$(TODO_X): $(shell git ls-files | grep -v docs)
-	deps/$(TODO_X).sh
+	@$(call RUN_LOGGED,deps/$(TODO_X).sh,$(TODO_X))
 	@touch deps/.did.$(TODO_X)
 
 .PHONY: unindexed_files
@@ -27,23 +40,33 @@ check_tools:
 fetch_tools:
 	deps/fetch_tools.sh $(TOOLS)
 
+# Use `make worktree TAG=<tag>` to create a worktree of the package beside it, and add `COMMIT=<commit>` to check out
+# another commit than `HEAD`.
+.PHONY: worktree
+worktree:
+	deps/worktree.sh $(TAG) $(COMMIT)
+
 .PHONY: format
 format: deps/.did.format
 deps/.did.format: *.md */*.jl deps/format.sh deps/format.jl deps/reflow.py
-	deps/format.sh
+	@$(call RUN_LOGGED,deps/format.sh,format)
 	@touch deps/.did.format
 
-# The project is resolved once, before the stages which use it, so that none of them writes it while another reads it.
-deps/.did.prepare: *.toml
-	julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
-	@touch deps/.did.prepare
+# The workspace is resolved and compiled once, before the stages which use it, so that none of them writes it while
+# another reads it, and none compiles what another is compiling. It runs every time: a change in another package of the
+# workspace makes the compiled files stale without changing any file of this one.
+.PHONY: precompile
+precompile:
+	@$(call RUN_LOGGED,deps/precompile.sh,precompile)
+
+deps/.did.lint deps/.did.floss deps/.did.jet deps/.did.aqua deps/.did.test docs/$(DOCS_VERSION)/index.html: \
+    | precompile
 
 # In a full build (`ci`, which is also the default goal), the stages are ordered so they can run in parallel (`make
 # -j`). The formatter rewrites the sources, so it runs first. The check that everything is staged runs after everything
 # which writes files, and the check of the tools runs last. A stage run by itself is not affected.
 ifeq ($(if $(MAKECMDGOALS),$(filter ci,$(MAKECMDGOALS)),ci),ci)
-deps/.did.lint deps/.did.floss deps/.did.jet deps/.did.aqua tracefile.info docs/$(DOCS_VERSION)/index.html: \
-    | deps/.did.format deps/.did.prepare
+precompile: | deps/.did.format
 deps/.did.$(TODO_X): | deps/.did.format
 unindexed_files: format check coverage docs $(TODO_X)
 check_tools: unindexed_files
@@ -55,49 +78,52 @@ check: lint floss jet aqua untested_lines
 .PHONY: lint
 lint: deps/.did.lint
 
-deps/.did.lint: *.toml src/*.jl test/*.toml test/*.jl deps/lint.sh deps/lint.jl
-	deps/lint.sh
+deps/.did.lint: *.toml src/*.jl test/*.toml test/*.jl deps/lint.sh deps/lint.jl deps/JuliaLint.toml
+	@$(call RUN_LOGGED,deps/lint.sh,lint)
 	@touch deps/.did.lint
 
 .PHONY: floss
 floss: deps/.did.floss
 
 deps/.did.floss: *.toml src/*.jl test/*.toml test/*.jl deps/floss.sh deps/floss.jl
-	deps/floss.sh
+	@$(call RUN_LOGGED,deps/floss.sh,floss)
 	@touch deps/.did.floss
 
 .PHONY: jet
 jet: deps/.did.jet
 
 deps/.did.jet: *.toml src/*.jl test/*.toml test/*.jl deps/jet.sh deps/jet.jl deps/jet.py
-	deps/jet.sh
+	@$(call RUN_LOGGED,deps/jet.sh,jet)
 	@touch deps/.did.jet
 
 .PHONY: aqua
 aqua: deps/.did.aqua
 
 deps/.did.aqua: *.toml src/*.jl test/*.toml test/*.jl deps/aqua.sh deps/aqua.jl
-	deps/aqua.sh
+	@$(call RUN_LOGGED,deps/aqua.sh,aqua)
 	@touch deps/.did.aqua
 
 .PHONY: test
-test: tracefile.info
+test: deps/.did.test
 
-tracefile.info: *.toml src/*.jl test/*.toml test/*.jl deps/test.sh deps/test.jl deps/clean.sh
-	deps/test.sh
+# The target is a marker. A run of only some of the tests (`deps/test.sh <prefix>`) deletes it, so the next build runs
+# all the tests again.
+deps/.did.test: *.toml src/*.jl test/*.toml test/*.jl deps/test.sh deps/test.jl deps/clean.sh
+	@$(call RUN_LOGGED,deps/test.sh,test)
+	@touch deps/.did.test
 
 .PHONY: line_coverage
 line_coverage: deps/.did.coverage
 
-deps/.did.coverage: tracefile.info deps/line_coverage.sh deps/line_coverage.jl
-	deps/line_coverage.sh
+deps/.did.coverage: deps/.did.test deps/line_coverage.sh deps/line_coverage.jl
+	@$(call RUN_LOGGED,deps/line_coverage.sh,line_coverage)
 	@touch deps/.did.coverage
 
 .PHONY: untested_lines
 untested_lines: deps/.did.untested
 
 deps/.did.untested: deps/.did.coverage deps/untested_lines.sh
-	deps/untested_lines.sh
+	@$(call RUN_LOGGED,deps/untested_lines.sh,untested_lines)
 	@touch deps/.did.untested
 
 .PHONY: coverage
@@ -108,7 +134,7 @@ docs: docs/$(DOCS_VERSION)/index.html
 
 docs/$(DOCS_VERSION)/index.html: src/*.jl src/*.md deps/document.sh deps/document.jl deps/document.py \
     docs/metadata.toml docs/make.jl deps/modules_to_dot.py
-	deps/document.sh
+	@$(call RUN_LOGGED,deps/document.sh,document)
 	@# The documentation is generated into the repository, so the check that nothing is left unstaged would
 	@# otherwise trip over the files this very rule just wrote.
 	@git add -A docs $(wildcard src/assets)
