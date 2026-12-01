@@ -15,3 +15,5 @@ nested_test("doctests") do
 end
 
 include("writer.jl")
+
+run_nested_tests()
