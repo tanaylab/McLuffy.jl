@@ -96,50 +96,58 @@ $(CONTRACT)
     @assert gene_fraction_regularization > 0
 
     indices_of_kept_genes = get_indices_of_kept_genes(daf, n_top_markers)
-    UMIs_per_metacell_per_gene = plain_array(get_matrix(daf, "metacell", "gene", "UMIs"))
-    total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
-    verify_regularization(
-        daf;
-        indices_of_kept_genes,
-        UMIs_per_metacell_per_gene,
-        total_UMIs_per_metacell,
-        gene_fraction_regularization,
-    )
+    stored_UMIs_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "UMIs")
+    stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
+    return @barrier begin
+        UMIs_per_metacell_per_gene = plain_array(stored_UMIs_per_metacell_per_gene)
+        total_UMIs_per_metacell = plain_array(stored_total_UMIs_per_metacell)
+        verify_regularization(
+            daf;
+            indices_of_kept_genes,
+            UMIs_per_metacell_per_gene,
+            total_UMIs_per_metacell,
+            gene_fraction_regularization,
+        )
 
-    small_section_bytes = UInt8[]
-    vectors = Dict{String, Any}[]
-    add_metacell_vectors!(small_section_bytes, vectors, daf, total_UMIs_per_metacell)
-    add_block_vectors!(small_section_bytes, vectors, daf)
-    add_gene_vectors!(small_section_bytes, vectors, daf, indices_of_kept_genes)
-    add_type_vectors!(vectors, daf)
-    small_section = transcode(GzipCompressor(; level = 9), small_section_bytes)
+        small_section_bytes = UInt8[]
+        vectors = Dict{String, Any}[]
+        add_metacell_vectors!(small_section_bytes, vectors, daf, total_UMIs_per_metacell)
+        add_block_vectors!(small_section_bytes, vectors, daf)
+        add_gene_vectors!(small_section_bytes, vectors, daf, indices_of_kept_genes)
+        add_type_vectors!(vectors, daf)
+        small_section = transcode(GzipCompressor(; level = 9), small_section_bytes)
 
-    chunks = compress_chunks(UMIs_per_metacell_per_gene, indices_of_kept_genes, genes_per_chunk)
+        chunks = compress_chunks(UMIs_per_metacell_per_gene, indices_of_kept_genes, genes_per_chunk)
 
-    manifest = Dict{String, Any}(
-        "format" => FORMAT_NAME,
-        "version" => FORMAT_VERSION,
-        "hash" => data_hash(small_section, chunks),
-        "regularization" => gene_fraction_regularization,
-        "title" => something(title, daf.name),
-        "axes" => axes_names(daf, indices_of_kept_genes),
-        "vectors" => vectors,
-        "chunks" => Dict("genes_per_chunk" => genes_per_chunk, "n_chunks" => length(chunks)),
-    )
+        manifest = Dict{String, Any}(
+            "format" => FORMAT_NAME,
+            "version" => FORMAT_VERSION,
+            "hash" => data_hash(small_section, chunks),
+            "regularization" => gene_fraction_regularization,
+            "title" => something(title, daf.name),
+            "axes" => axes_names(daf, indices_of_kept_genes),
+            "vectors" => vectors,
+            "chunks" => Dict("genes_per_chunk" => genes_per_chunk, "n_chunks" => length(chunks)),
+        )
 
-    return McLuffyData(manifest, small_section, chunks)
+        McLuffyData(manifest, small_section, chunks)
+    end
 end
 
 # The indices of the marker genes in marker rank order, possibly only the top `n_top_markers` of them.
 function get_indices_of_kept_genes(daf::DafReader, n_top_markers::Maybe{Integer})::Vector{Int}
-    is_marker_per_gene = plain_array(get_vector(daf, "gene", "is_marker"))
-    marker_rank_per_gene = plain_array(get_vector(daf, "gene", "marker_rank"))
-    indices_of_markers = findall(is_marker_per_gene)
-    sort!(indices_of_markers; by = gene_index -> marker_rank_per_gene[gene_index])
-    if n_top_markers !== nothing && n_top_markers < length(indices_of_markers)
-        resize!(indices_of_markers, n_top_markers)
+    stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
+    stored_marker_rank_per_gene = get_vector(daf, "gene", "marker_rank")
+    return @barrier begin
+        is_marker_per_gene = plain_array(stored_is_marker_per_gene)
+        marker_rank_per_gene = plain_array(stored_marker_rank_per_gene)
+        indices_of_markers = findall(is_marker_per_gene)
+        sort!(indices_of_markers; by = gene_index -> marker_rank_per_gene[gene_index])
+        if n_top_markers !== nothing && n_top_markers < length(indices_of_markers)
+            resize!(indices_of_markers, n_top_markers)
+        end
+        indices_of_markers
     end
-    return indices_of_markers
 end
 
 # Verify the regularization matches the stored log of the linear fractions of the kept genes, if there is one.
@@ -151,21 +159,24 @@ function verify_regularization(
     gene_fraction_regularization::AbstractFloat,
 )::Nothing
     if has_matrix(daf, "metacell", "gene", "log_linear_fraction")
-        max_difference = max_log_difference(;
-            log_linear_fraction_per_metacell_per_gene = plain_array(
-                get_matrix(daf, "metacell", "gene", "log_linear_fraction"),
-            ),
-            indices_of_kept_genes,
-            UMIs_per_metacell_per_gene,
-            total_UMIs_per_metacell,
-            gene_fraction_regularization,
-        )
-        if max_difference > 1e-4
-            error(
-                "the stored log_linear_fraction differs from the computed one by up to: $(max_difference)\n" *
-                "computed using the gene_fraction_regularization: $(gene_fraction_regularization)\n" *
-                "of the daf data: $(daf.name)",
+        stored_log_linear_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction")
+        @barrier begin
+            max_difference = max_log_difference(;
+                log_linear_fraction_per_metacell_per_gene = plain_array(
+                    stored_log_linear_fraction_per_metacell_per_gene,
+                ),
+                indices_of_kept_genes,
+                UMIs_per_metacell_per_gene,
+                total_UMIs_per_metacell,
+                gene_fraction_regularization,
             )
+            if max_difference > 1e-4
+                error(
+                    "the stored log_linear_fraction differs from the computed one by up to: $(max_difference)\n" *
+                    "computed using the gene_fraction_regularization: $(gene_fraction_regularization)\n" *
+                    "of the daf data: $(daf.name)",
+                )
+            end
         end
     end
     return nothing
@@ -201,13 +212,16 @@ function add_metacell_vectors!(
     total_UMIs_per_metacell::AbstractVector{<:Integer},
 )::Nothing
     add_numeric_vector!(small_section_bytes, vectors, "metacell", "total_UMIs", UInt32.(total_UMIs_per_metacell))
-    add_numeric_vector!(
-        small_section_bytes,
-        vectors,
-        "metacell",
-        "n_cells",
-        UInt32.(plain_array(get_vector(daf, "metacell", "n_cells"))),
-    )
+    stored_n_cells_per_metacell = get_vector(daf, "metacell", "n_cells")
+    @barrier begin
+        add_numeric_vector!(
+            small_section_bytes,
+            vectors,
+            "metacell",
+            "n_cells",
+            UInt32.(plain_array(stored_n_cells_per_metacell)),
+        )
+    end
     add_umap_vectors!(small_section_bytes, vectors, daf, "metacell")
     add_index_vector!(small_section_bytes, vectors, daf, "metacell", "type")
     add_index_vector!(small_section_bytes, vectors, daf, "metacell", "block")
@@ -235,15 +249,17 @@ function add_gene_vectors!(
     indices_of_kept_genes::AbstractVector{<:Integer},
 )::Nothing
     for flag_name in GENE_FLAGS
-        flag_per_gene = get_vector(daf, "gene", flag_name; default = nothing)
-        if flag_per_gene !== nothing
-            add_numeric_vector!(
-                small_section_bytes,
-                vectors,
-                "gene",
-                flag_name,
-                UInt8.(plain_array(flag_per_gene)[indices_of_kept_genes]),
-            )
+        if has_vector(daf, "gene", flag_name)
+            stored_flag_per_gene = get_vector(daf, "gene", flag_name)
+            @barrier begin
+                add_numeric_vector!(
+                    small_section_bytes,
+                    vectors,
+                    "gene",
+                    flag_name,
+                    UInt8.(plain_array(stored_flag_per_gene)[indices_of_kept_genes]),
+                )
+            end
         end
     end
     return nothing
@@ -251,16 +267,16 @@ end
 
 # Add the colors of the types, if there are any.
 function add_type_vectors!(vectors::Vector{Dict{String, Any}}, daf::DafReader)::Nothing
-    if has_axis(daf, "type")
-        color_per_type = get_vector(daf, "type", "color"; default = nothing)
-        if color_per_type !== nothing
+    if has_axis(daf, "type") && has_vector(daf, "type", "color")
+        stored_color_per_type = get_vector(daf, "type", "color")
+        @barrier begin
             push!(
                 vectors,
                 Dict{String, Any}(
                     "axis" => "type",
                     "name" => "color",
                     "type" => "string",
-                    "values" => collect(plain_array(color_per_type)),
+                    "values" => collect(plain_array(stored_color_per_type)),
                 ),
             )
         end
@@ -276,36 +292,45 @@ function add_umap_vectors!(
     axis::AbstractString,
 )::Nothing
     for name in ("umap_x", "umap_y")
-        coordinate_per_entry = get_vector(daf, axis, name; default = nothing)
-        if coordinate_per_entry !== nothing
-            add_numeric_vector!(small_section_bytes, vectors, axis, name, Float32.(plain_array(coordinate_per_entry)))
+        if has_vector(daf, axis, name)
+            stored_coordinate_per_entry = get_vector(daf, axis, name)
+            @barrier begin
+                add_numeric_vector!(
+                    small_section_bytes,
+                    vectors,
+                    axis,
+                    name,
+                    Float32.(plain_array(stored_coordinate_per_entry)),
+                )
+            end
         end
     end
     return nothing
 end
 
-# Add to the small section the index of the entry of another axis that each entry of an axis points to, if there is
-# such a vector and such an axis. For example, the index of the type of each metacell.
+# Add to the small section the index of the entry of the `pointed_axis` that each entry of the `axis` points to, if
+# there is such a vector and such an axis. For example, the index of the type of each metacell.
 function add_index_vector!(
     small_section_bytes::Vector{UInt8},
     vectors::Vector{Dict{String, Any}},
     daf::DafReader,
     axis::AbstractString,
-    other_axis::AbstractString,
+    pointed_axis::AbstractString,
 )::Nothing
-    if has_axis(daf, other_axis)
-        other_name_per_entry = get_vector(daf, axis, other_axis; default = nothing)
-        if other_name_per_entry !== nothing
-            names_of_other_entries = axis_vector(daf, other_axis)
+    if has_axis(daf, pointed_axis) && has_vector(daf, axis, pointed_axis)
+        stored_other_name_per_entry = get_vector(daf, axis, pointed_axis)
+        names_of_other_entries = axis_vector(daf, pointed_axis)
+        @barrier begin
             @assert length(names_of_other_entries) < MISSING_INDEX
             index_per_other_name = Dict(
                 other_name => UInt16(other_index - 1) for
                 (other_index, other_name) in enumerate(names_of_other_entries)
             )
             other_index_per_entry = UInt16[
-                get(index_per_other_name, other_name, MISSING_INDEX) for other_name in plain_array(other_name_per_entry)
+                get(index_per_other_name, other_name, MISSING_INDEX) for
+                other_name in plain_array(stored_other_name_per_entry)
             ]
-            add_numeric_vector!(small_section_bytes, vectors, axis, other_axis, other_index_per_entry)
+            add_numeric_vector!(small_section_bytes, vectors, axis, pointed_axis, other_index_per_entry)
         end
     end
     return nothing
@@ -381,15 +406,23 @@ end
 # The names of the entries of the axes of the page.
 function axes_names(daf::DafReader, indices_of_kept_genes::AbstractVector{<:Integer})::Dict{String, Vector{String}}
     names_per_axis = Dict{String, Vector{String}}(
-        "gene" => axis_vector(daf, "gene")[indices_of_kept_genes],
-        "metacell" => collect(axis_vector(daf, "metacell")),
+        "gene" => names_of_entries(daf, "gene")[indices_of_kept_genes],
+        "metacell" => names_of_entries(daf, "metacell"),
     )
     for axis in ("block", "type")
         if has_axis(daf, axis)
-            names_per_axis[axis] = collect(axis_vector(daf, axis))
+            names_per_axis[axis] = names_of_entries(daf, axis)
         end
     end
     return names_per_axis
+end
+
+# The names of the entries of an axis.
+function names_of_entries(daf::DafReader, axis::AbstractString)::Vector{String}
+    name_per_entry = axis_vector(daf, axis)
+    return @barrier begin
+        collect(name_per_entry)
+    end
 end
 
 end  # module
