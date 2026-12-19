@@ -135,7 +135,10 @@ $(CONTRACT)
 end
 
 # The indices of the marker genes in marker rank order, possibly only the top `n_top_markers` of them.
-function get_indices_of_kept_genes(daf::DafReader, n_top_markers::Maybe{Integer})::Vector{Int}
+Base.@nospecializeinfer function get_indices_of_kept_genes(
+    @nospecialize(daf::DafReader),
+    n_top_markers::Maybe{Integer},
+)::Vector{Int}
     stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
     stored_marker_rank_per_gene = get_vector(daf, "gene", "marker_rank")
     return @barrier begin
