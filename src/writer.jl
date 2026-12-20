@@ -98,7 +98,7 @@ $(CONTRACT)
     indices_of_kept_genes = get_indices_of_kept_genes(daf, n_top_markers)
     stored_UMIs_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "UMIs")
     stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
-    return @barrier begin
+    return @barrier daf::DafReader begin
         UMIs_per_metacell_per_gene = plain_array(stored_UMIs_per_metacell_per_gene)
         total_UMIs_per_metacell = plain_array(stored_total_UMIs_per_metacell)
         verify_regularization(
@@ -154,8 +154,8 @@ Base.@nospecializeinfer function get_indices_of_kept_genes(
 end
 
 # Verify the regularization matches the stored log of the linear fractions of the kept genes, if there is one.
-function verify_regularization(
-    daf::DafReader;
+Base.@nospecializeinfer function verify_regularization(
+    @nospecialize(daf::DafReader);
     indices_of_kept_genes::AbstractVector{<:Integer},
     UMIs_per_metacell_per_gene::AbstractMatrix{<:Integer},
     total_UMIs_per_metacell::AbstractVector{<:Integer},
@@ -163,7 +163,7 @@ function verify_regularization(
 )::Nothing
     if has_matrix(daf, "metacell", "gene", "log_linear_fraction")
         stored_log_linear_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction")
-        @barrier begin
+        @barrier daf::DafReader begin
             max_difference = max_log_difference(;
                 log_linear_fraction_per_metacell_per_gene = plain_array(
                     stored_log_linear_fraction_per_metacell_per_gene,
@@ -208,10 +208,10 @@ function max_log_difference(;
 end
 
 # Add the per-metacell numeric vectors to the small section.
-function add_metacell_vectors!(
+Base.@nospecializeinfer function add_metacell_vectors!(
     small_section_bytes::Vector{UInt8},
     vectors::Vector{Dict{String, Any}},
-    daf::DafReader,
+    @nospecialize(daf::DafReader),
     total_UMIs_per_metacell::AbstractVector{<:Integer},
 )::Nothing
     add_numeric_vector!(small_section_bytes, vectors, "metacell", "total_UMIs", UInt32.(total_UMIs_per_metacell))
@@ -232,10 +232,10 @@ function add_metacell_vectors!(
 end
 
 # Add the per-block numeric vectors to the small section, if there are blocks.
-function add_block_vectors!(
+Base.@nospecializeinfer function add_block_vectors!(
     small_section_bytes::Vector{UInt8},
     vectors::Vector{Dict{String, Any}},
-    daf::DafReader,
+    @nospecialize(daf::DafReader),
 )::Nothing
     if has_axis(daf, "block")
         add_umap_vectors!(small_section_bytes, vectors, daf, "block")
@@ -245,10 +245,10 @@ function add_block_vectors!(
 end
 
 # Add the flags of the kept genes to the small section.
-function add_gene_vectors!(
+Base.@nospecializeinfer function add_gene_vectors!(
     small_section_bytes::Vector{UInt8},
     vectors::Vector{Dict{String, Any}},
-    daf::DafReader,
+    @nospecialize(daf::DafReader),
     indices_of_kept_genes::AbstractVector{<:Integer},
 )::Nothing
     for flag_name in GENE_FLAGS
@@ -269,7 +269,10 @@ function add_gene_vectors!(
 end
 
 # Add the colors of the types, if there are any.
-function add_type_vectors!(vectors::Vector{Dict{String, Any}}, daf::DafReader)::Nothing
+Base.@nospecializeinfer function add_type_vectors!(
+    vectors::Vector{Dict{String, Any}},
+    @nospecialize(daf::DafReader),
+)::Nothing
     if has_axis(daf, "type") && has_vector(daf, "type", "color")
         stored_color_per_type = get_vector(daf, "type", "color")
         @barrier begin
@@ -288,10 +291,10 @@ function add_type_vectors!(vectors::Vector{Dict{String, Any}}, daf::DafReader)::
 end
 
 # Add the UMAP coordinates of an axis to the small section, if there are any.
-function add_umap_vectors!(
+Base.@nospecializeinfer function add_umap_vectors!(
     small_section_bytes::Vector{UInt8},
     vectors::Vector{Dict{String, Any}},
-    daf::DafReader,
+    @nospecialize(daf::DafReader),
     axis::AbstractString,
 )::Nothing
     for name in ("umap_x", "umap_y")
@@ -313,10 +316,10 @@ end
 
 # Add to the small section the index of the entry of the `pointed_axis` that each entry of the `axis` points to, if
 # there is such a vector and such an axis. For example, the index of the type of each metacell.
-function add_index_vector!(
+Base.@nospecializeinfer function add_index_vector!(
     small_section_bytes::Vector{UInt8},
     vectors::Vector{Dict{String, Any}},
-    daf::DafReader,
+    @nospecialize(daf::DafReader),
     axis::AbstractString,
     pointed_axis::AbstractString,
 )::Nothing
@@ -407,7 +410,10 @@ function data_hash(small_section::Vector{UInt8}, chunks::Vector{Vector{UInt8}}):
 end
 
 # The names of the entries of the axes of the page.
-function axes_names(daf::DafReader, indices_of_kept_genes::AbstractVector{<:Integer})::Dict{String, Vector{String}}
+Base.@nospecializeinfer function axes_names(
+    @nospecialize(daf::DafReader),
+    indices_of_kept_genes::AbstractVector{<:Integer},
+)::Dict{String, Vector{String}}
     names_per_axis = Dict{String, Vector{String}}(
         "gene" => names_of_entries(daf, "gene")[indices_of_kept_genes],
         "metacell" => names_of_entries(daf, "metacell"),
@@ -421,7 +427,7 @@ function axes_names(daf::DafReader, indices_of_kept_genes::AbstractVector{<:Inte
 end
 
 # The names of the entries of an axis.
-function names_of_entries(daf::DafReader, axis::AbstractString)::Vector{String}
+Base.@nospecializeinfer function names_of_entries(@nospecialize(daf::DafReader), axis::AbstractString)::Vector{String}
     name_per_entry = axis_vector(daf, axis)
     return @barrier begin
         collect(name_per_entry)
