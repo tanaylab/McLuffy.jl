@@ -1,7 +1,8 @@
+using McLuffy
+
 using CodecZlib
 using DataAxesFormats
 using Documenter
-using McLuffy
 using NestedTests
 using SparseArrays
 using Test
